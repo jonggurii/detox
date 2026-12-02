@@ -1,4 +1,4 @@
-"""Capability-based shared snapshots; SQLite transactions serialize updates."""
+"""Capability-based shared snapshots; SQLite or PostgreSQL transactions serialize updates."""
 import hashlib
 import json
 import os
@@ -38,23 +38,42 @@ class Change(BaseModel):
     status: Literal['SENT', 'CONFIRMED']
 
 
-def shared_router(path, page):
+def shared_router(path, page, database_url=None):
     router = APIRouter()
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    if not database_url:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+
+    class PostgresConnection:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def execute(self, sql, params=()):
+            return self.connection.execute(sql.replace('?', '%s'), params)
+
 
     @contextmanager
     def transaction():
-        db = sqlite3.connect(path, timeout=15)
-        try:
-            db.execute('BEGIN IMMEDIATE')
-            yield db
-            db.commit()
-        finally:
-            db.close()
+        if database_url:
+            import psycopg
+            with psycopg.connect(database_url, connect_timeout=10, sslmode='require') as connection:
+                db = PostgresConnection(connection)
+                # Serialize snapshot and token operations across workers, including
+                # token revocation. Transaction-scoped lock releases on rollback.
+                db.execute('SELECT pg_advisory_xact_lock(71492831)')
+                yield db
+        else:
+            db = sqlite3.connect(path, timeout=15)
+            try:
+                db.execute('BEGIN IMMEDIATE')
+                yield db
+                db.commit()
+            finally:
+                db.close()
 
     with transaction() as db:
         db.execute('CREATE TABLE IF NOT EXISTS shared_snapshots (id TEXT PRIMARY KEY, document TEXT NOT NULL)')
-        db.execute('CREATE TABLE IF NOT EXISTS shared_tokens (hash TEXT PRIMARY KEY, sid TEXT NOT NULL, actor TEXT NOT NULL, owner INTEGER NOT NULL, expires INTEGER NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS shared_tokens (hash TEXT PRIMARY KEY, sid TEXT NOT NULL, actor TEXT NOT NULL, owner INTEGER NOT NULL, expires BIGINT NOT NULL)')
+        db.execute('CREATE INDEX IF NOT EXISTS shared_tokens_sid_actor ON shared_tokens (sid, actor)')
 
     def issue(db, sid, actor, owner=False):
         token = secrets.token_urlsafe(32)
