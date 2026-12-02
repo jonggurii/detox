@@ -3,6 +3,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 import httpx
 import asyncio
+import hashlib
 
 from settlements.receipt_reader import MAX_BYTES, GeminiReceiptReader, ReceiptExtractionError
 from settlements.trace_logging import trace_stage
@@ -29,7 +30,7 @@ def make_multimodal_router(app):
             raise HTTPException(503, str(exc)) from exc
         return {"items": result["items"], "total_amount": result["total_amount"],
                 "notes": result["warnings"], "original_text": "",
-                "review_required": True}
+                "review_required": True, "image_sha256": hashlib.sha256(data).hexdigest()}
 
     @router.post("/api/receipts/multimodal-preview")
     async def preview_image(file: UploadFile = File(...), text: str = Form("")):

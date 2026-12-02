@@ -88,7 +88,10 @@ class ReminderBody(Body):
     local_amount: int | None = Field(default=None, gt=0, le=10**12, strict=True)
 
 
-def create_app(db_path=None, parser=None, ocr=None):
+
+def create_app(db_path=None, parser=None, ocr=None, *, shared_database_url=None):
+
+
     app = FastAPI(title="모아정산", version="0.1.0")
     allowed_hosts = [
     "localhost",
@@ -123,6 +126,8 @@ def create_app(db_path=None, parser=None, ocr=None):
     active_parses_lock = Lock()
     reminder_limits = {}
     reminder_limits_lock = Lock()
+
+
 
     @app.middleware("http")
     async def request_trace(request: Request, call_next):
@@ -436,10 +441,32 @@ def create_app(db_path=None, parser=None, ocr=None):
     app.include_router(receipt_router(store, parse, ROOT, ocr=ocr))
     app.include_router(make_multimodal_router(app))
 
+    from settlements.shared import shared_router
+    app.include_router(shared_router(os.getenv("SHARED_DB_PATH") or str(store.path), ROOT / "frontend" / "shared-settlement.html", database_url=shared_database_url))
     return app
 
 
+database_url = os.getenv("DATABASE_URL", "").strip()
+is_render = os.getenv("RENDER", "").lower() == "true"
 
-app = create_app(os.getenv("SETTLEMENT_DB_PATH"))
+print(
+    "[Shared DB] Running on Render:",
+    is_render,
+    flush=True
+)
 
+print(
+    "[Shared DB] DATABASE_URL configured:",
+    bool(database_url),
+    flush=True
+)
 
+if is_render and not database_url:
+    raise RuntimeError(
+        "DATABASE_URL is required in the Render environment."
+    )
+
+app = create_app(
+    os.getenv("SETTLEMENT_DB_PATH"),
+    shared_database_url=database_url or None
+)
