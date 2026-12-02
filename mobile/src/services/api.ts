@@ -167,7 +167,7 @@ export async function analyzeImage(
   }
 }
 
-export type ImagePreview={items:Array<{name:string;amount:number|null}>;total_amount:number|null;notes:string[];original_text:string};
+export type ImagePreview={items:Array<{name:string;amount:number|null}>;total_amount:number|null;notes:string[];original_text:string;image_sha256?:string};
 export async function previewImage(
   image: {
     uri: string;
