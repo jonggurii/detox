@@ -29,7 +29,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 최종 APK 다운로드 | **[최종 EAS 빌드 링크 입력 필요]** |
+| 최종 APK 다운로드 | https://expo.dev/accounts/blossom1851/projects/mobile/builds/12f9719d-4e13-49b2-9989-85e97316f201 |
 | 지원 환경 | Android 스마트폰, 인터넷 연결 |
 | 앱 이름 | 모아정산 |
 | 패키지 이름 | `com.moasettlement.app` |
