@@ -87,7 +87,7 @@ class ReminderBody(Body):
     local_amount: int | None = Field(default=None, gt=0, le=10**12, strict=True)
 
 
-def create_app(db_path=None, parser=None, ocr=None):
+def create_app(db_path=None, parser=None, ocr=None, *, shared_database_url=None):
     app = FastAPI(title="모아정산", version="0.1.0")
     allowed_hosts = [
     "localhost",
@@ -431,11 +431,11 @@ def create_app(db_path=None, parser=None, ocr=None):
     app.include_router(make_multimodal_router(app))
 
     from settlements.shared import shared_router
-    app.include_router(shared_router(os.getenv("SHARED_DB_PATH") or str(store.path), ROOT / "frontend" / "shared-settlement.html"))
+    app.include_router(shared_router(os.getenv("SHARED_DB_PATH") or str(store.path), ROOT / "frontend" / "shared-settlement.html", database_url=shared_database_url))
     return app
 
 
 
-app = create_app(os.getenv("SETTLEMENT_DB_PATH"))
+app = create_app(os.getenv("SETTLEMENT_DB_PATH"), shared_database_url=os.getenv("DATABASE_URL") or None)
 
 
