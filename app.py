@@ -435,7 +435,27 @@ def create_app(db_path=None, parser=None, ocr=None, *, shared_database_url=None)
     return app
 
 
+database_url = os.getenv("DATABASE_URL", "").strip()
+is_render = os.getenv("RENDER", "").lower() == "true"
 
-app = create_app(os.getenv("SETTLEMENT_DB_PATH"), shared_database_url=os.getenv("DATABASE_URL") or None)
+print(
+    "[Shared DB] Running on Render:",
+    is_render,
+    flush=True
+)
 
+print(
+    "[Shared DB] DATABASE_URL configured:",
+    bool(database_url),
+    flush=True
+)
 
+if is_render and not database_url:
+    raise RuntimeError(
+        "DATABASE_URL is required in the Render environment."
+    )
+
+app = create_app(
+    os.getenv("SETTLEMENT_DB_PATH"),
+    shared_database_url=database_url or None
+)

@@ -40,6 +40,13 @@ class Change(BaseModel):
 
 def shared_router(path, page, database_url=None):
     router = APIRouter()
+
+    print(
+        "[Shared DB] Backend:",
+        "PostgreSQL" if database_url else "SQLite",
+        flush=True
+    )
+
     if not database_url:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
 
@@ -74,6 +81,58 @@ def shared_router(path, page, database_url=None):
         db.execute('CREATE TABLE IF NOT EXISTS shared_snapshots (id TEXT PRIMARY KEY, document TEXT NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS shared_tokens (hash TEXT PRIMARY KEY, sid TEXT NOT NULL, actor TEXT NOT NULL, owner INTEGER NOT NULL, expires BIGINT NOT NULL)')
         db.execute('CREATE INDEX IF NOT EXISTS shared_tokens_sid_actor ON shared_tokens (sid, actor)')
+
+    print(
+        "[Shared DB] Table initialization committed",
+        flush=True
+    )
+
+    if database_url:
+        with transaction() as db:
+            info = db.execute(
+                "SELECT current_database(), current_schema()"
+            ).fetchone()
+
+            print(
+                "[Shared DB] Database:", info[0],
+                "Schema:", info[1],
+                flush=True
+            )
+
+            tables = db.execute(
+                """
+                SELECT table_schema, table_name
+                FROM information_schema.tables
+                WHERE table_name IN (
+                    'shared_snapshots',
+                    'shared_tokens'
+                )
+                ORDER BY table_name
+                """
+            ).fetchall()
+
+            print(
+                "[Shared DB] PostgreSQL tables:",
+                tables,
+                flush=True
+            )
+
+            expected = {
+                "shared_snapshots",
+                "shared_tokens"
+            }
+
+            actual = {row[1] for row in tables}
+
+            if not expected.issubset(actual):
+                raise RuntimeError(
+                    "Shared settlement tables are missing."
+                )
+
+        print(
+            "[Shared DB] PostgreSQL initialization successful",
+            flush=True
+        )
 
     def issue(db, sid, actor, owner=False):
         token = secrets.token_urlsafe(32)
