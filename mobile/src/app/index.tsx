@@ -38,7 +38,7 @@ const REMINDER_STYLES:Record<ReminderTone,Array<{value:ReminderStyle;label:strin
 };
 const DEFAULT_REMINDER_STYLE:Record<ReminderTone,ReminderStyle>={friend:'warm',senior:'polite',junior:'friendly'};
 type ReminderRecord={count:number;lastAt:string};
-type LocalMeta={sharedToken?:string;sharedRevision?:string;title?:string;paid?:Record<string,boolean>;transferPaid?:Record<string,boolean>;reminderRecords?:Record<string,ReminderRecord>;reminderTones?:Record<string,ReminderTone>;reminderStyles?:Record<string,ReminderStyle>;reminderRepeats?:Record<string,boolean>;deleted?:boolean};
+type LocalMeta={sharedToken?:string;sharedGroupToken?:string;sharedRevision?:string;title?:string;paid?:Record<string,boolean>;transferPaid?:Record<string,boolean>;reminderRecords?:Record<string,ReminderRecord>;reminderTones?:Record<string,ReminderTone>;reminderStyles?:Record<string,ReminderStyle>;reminderRepeats?:Record<string,boolean>;deleted?:boolean};
 type PaymentFilter='all'|'unpaid'|'paid';
 type DiffTransfer={from:string;to:string;amount:string};
 type LocalDiff={session:Session;calculation:Calculation};
@@ -402,7 +402,6 @@ function IssueResolver({issue,ctx,description,busy,saveCandidate,openIssueEditor
 export default function HomeScreen(){
  const [splash,setSplash]=useState(true);const [docsById,setDocsById]=useState<Record<string,Session>>({});const [page,setPage]=useState<Page>('home');const [mode,setMode]=useState<InputMode>('ai');const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');const [history,setHistory]=useState<SessionSummary[]>([]);const [meta,setMeta]=useState<MetaMap>({});const [hydrated,setHydrated]=useState(false);
  const [sharedStates,setSharedStates]=useState<Record<string,SharedState>>({});
- const [sharedOwner,setSharedOwner]=useState('');
  const [doc,setDoc]=useState<Session|null>(null);const [draft,setDraft]=useState<Json|null>(null);const [dirty,setDirty]=useState(false);const [calculation,setCalculation]=useState<Calculation|null>(null);const [schema,setSchema]=useState<Json|null>(null);
  const [title,setTitle]=useState('');const [aiText,setAiText]=useState('');const [manualPeople,setManualPeople]=useState<string[]>([]);const [personEntry,setPersonEntry]=useState('');const [manualKind,setManualKind]=useState<'equal'|'diff'>('equal');const [diffTransfers,setDiffTransfers]=useState<DiffTransfer[]>([{from:'',to:'',amount:''}]);const [localDiffs,setLocalDiffs]=useState<Record<string,LocalDiff>>({});const [diffHydrated,setDiffHydrated]=useState(false);
  const [photoRounds,setPhotoRounds]=useState<PhotoRound[]>([{id:'round-1',number:1,photos:[]}]);
@@ -829,8 +828,8 @@ export default function HomeScreen(){
   const people:string[]=Array.from(new Set(d.revisions[d.revisions.length-1]?.context?.participants||stats.rows.flatMap(t=>[t.from_participant,t.to_participant])));
   const revisionKey=JSON.stringify([calc.input_revision,calc.calculation_id||'']);
   const mismatch=!!token&&meta[sid]?.sharedRevision!==revisionKey;
-  const createShared=()=>run(async()=>{if(!people.includes(sharedOwner))throw new Error('총무 본인 이름을 선택하세요.');const state=await sharedRequest<SharedState>('create','',{title:meta[sid]?.title||'모아정산',participants:people,rows:stats.rows,paid:stats.rows.filter(t=>paid[t.key]).map(t=>t.key),owner:sharedOwner,external_only:externalOnly});if(!state.token)throw new Error('공유 토큰 누락');setLocal(sid,{sharedToken:state.token,sharedRevision:revisionKey});setSharedStates(prev=>({...prev,[sid]:state}));});
-  const invite=(person:string)=>run(async()=>{if(!token)return;const result=await sharedRequest<{token:string}>('invite?participant='+encodeURIComponent(person),token,{});await Share.share({message:`${person}님 전용 모아정산 링크 (다른 사람에게 전달하지 마세요. 재발급 시 이전 링크는 만료됩니다.)\n${apiBase()}/join#${result.token}`});});
+  const createShared=()=>run(async()=>{const state=await sharedRequest<SharedState>('create','',{title:meta[sid]?.title||'모아정산',participants:people,rows:stats.rows,paid:stats.rows.filter(t=>paid[t.key]).map(t=>t.key),external_only:externalOnly});if(!state.token)throw new Error('공유 토큰 누락');setLocal(sid,{sharedToken:state.token,sharedRevision:revisionKey});setSharedStates(prev=>({...prev,[sid]:state}));});
+  const shareGroup=()=>run(async()=>{if(!token||mismatch)return;let group=meta[sid]?.sharedGroupToken;if(!group){const result=await sharedRequest<{token:string}>('group-link',token,{});group=result.token;setLocal(sid,{sharedGroupToken:group});}await Share.share({message:`공동 정산 링크 · 참여자 모두 같은 링크를 사용하세요. 링크를 모임 외부에 전달하지 마세요.\n${apiBase()}/join#${group}`});});
   const markPaid=(key:string,next:boolean)=>{if(!token){setLocal(sid,{transferPaid:{...paid,[key]:next}});return;}if(!next||mismatch)return;run(async()=>{const state=await sharedRequest<SharedState>('status',token,{key,status:'CONFIRMED'});setSharedStates(prev=>({...prev,[sid]:state}));setLocal(sid,{transferPaid:Object.fromEntries(state.rows.map(r=>[r.key,r.status==='CONFIRMED']))});});};
   const copyTransfer=async(t:typeof stats.rows[number])=>{
    const title=meta[sid]?.title||'모아정산';
@@ -895,7 +894,7 @@ export default function HomeScreen(){
    const shareReminder=async(text:string)=>{await Share.share({message:text});};
   return <View style={{gap:12}}>
    {!sid.startsWith('local-diff-')&&<Text style={styles.success}>차수별 {calc.result.settlements.length}건 → 실제 송금 {stats.totalCount}건으로 정리했어요. 통합된 금액만 보내면 됩니다.</Text>}
-   <View style={styles.summaryBox}><Text style={styles.subhead}>공동 정산 관리</Text>{!token?<><Text style={styles.muted}>총무 본인 이름을 선택하고 정산을 공유하세요.</Text><View style={styles.wrap}>{people.map(p=><Chip key={p} text={p} active={sharedOwner===p} onPress={()=>setSharedOwner(p)}/>)}</View><Button text="공동 정산 시작" disabled={!people.includes(sharedOwner)||busy} onPress={createShared}/></>:<><Text style={styles.muted}>{mismatch?'공유된 계산과 현재 계산이 다릅니다. 기존 공유 기록을 보호하기 위해 변경을 중단합니다.':shared?`공동 입금 확인 ${shared.confirmed}/${shared.total}건`:'공유 상태 불러오는 중'}</Text>{!mismatch&&shared?.participants.map(p=><Button key={p} text={`${p} 전용 링크 공유·재발급`} secondary small onPress={()=>invite(p)}/>)}</>}</View>
+   <View style={styles.summaryBox}><Text style={styles.subhead}>공동 정산 관리</Text>{!token?<><Text style={styles.muted}>모임 링크 하나로 모든 참여자가 송금 및 입금 상태를 기록합니다. 본인 인증은 제공하지 않습니다.</Text><Button text="공동 정산 시작" disabled={!people.length||busy} onPress={createShared}/></>:<><Text style={styles.muted}>{mismatch?'공유된 계산과 현재 계산이 다릅니다. 기존 공유 기록을 보호하기 위해 변경을 중단합니다.':shared?`공동 입금 확인 ${shared.confirmed}/${shared.total}건`:'공유 상태 불러오는 중'}</Text>{!mismatch&&<Button text="공동 정산 링크 공유" secondary onPress={shareGroup}/>}</>}</View>
    <View style={styles.progressCard}>
     <View style={styles.rowBetween}><Text style={styles.subhead}>입금 확인 진행률</Text><Text style={styles.progressPercent}>{stats.percent}%</Text></View>
     <View style={styles.progressTrack}><View style={[styles.progressFill,{width:`${stats.percent}%`}]}/></View>
@@ -914,7 +913,7 @@ export default function HomeScreen(){
      <Text style={[styles.paidText,{color:paid[t.key]?C.green:C.orange}]}>{paid[t.key]?'입금 확인':shared?.rows.find(r=>r.key===t.key)?.status==='SENT'?'송금 완료 · 확인 대기':'미납 · 미확인'}</Text>
     </View>
     <View style={styles.transferActions}>
-     <View style={{flexDirection:'row',alignItems:'center',gap:7}}><Text style={styles.muted}>입금 확인</Text><Switch disabled={!!token&&(mismatch||!shared||shared.actor!==t.to_participant||!!paid[t.key])} value={!!paid[t.key]} onValueChange={v=>markPaid(t.key,v)} trackColor={{false:'#D7DDD7',true:'#8EC2A9'}} thumbColor={paid[t.key]?C.green:'#F7F8F6'}/></View>
+     <View style={{flexDirection:'row',alignItems:'center',gap:7}}><Text style={styles.muted}>입금 확인</Text><Switch disabled={!!token&&(mismatch||!shared||(shared.actor!==''&&shared.actor!==t.to_participant)||!!paid[t.key])} value={!!paid[t.key]} onValueChange={v=>markPaid(t.key,v)} trackColor={{false:'#D7DDD7',true:'#8EC2A9'}} thumbColor={paid[t.key]?C.green:'#F7F8F6'}/></View>
      <Button text="개별 복사" secondary small onPress={()=>copyTransfer(t).catch(e=>Alert.alert('복사 실패',String(e?.message||e)))}/>
      </View>
      {!paid[t.key]&&externalOnly&&<Text style={styles.helper}>이 정산은 기존 외부 서비스 알림만 사용하도록 설정되어 개인별 재안내를 만들지 않습니다.</Text>}

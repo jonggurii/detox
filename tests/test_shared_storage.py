@@ -35,3 +35,21 @@ def test_shared_storage(tmp_path, backend):
     new = c.post('/api/shared/invite',params={'participant':'B'},headers=headers(owner)).json()['token']
     assert c.get('/api/shared/state',headers=headers(b)).status_code == 401
     assert c.get('/api/shared/state',headers=headers(new)).json()['confirmed'] == 2
+
+
+def test_group_link(tmp_path):
+    app = FastAPI()
+    app.include_router(shared_router(tmp_path/'group.db', Path('frontend/shared-settlement.html')))
+    c = TestClient(app)
+    def h(t): return {'Authorization':'Bearer '+t}
+    owner = c.post('/api/shared/create',json={'title':'group','participants':['A','B'],'rows':[{'key':'1','from_participant':'A','to_participant':'B','amount':100}]}).json()['token']
+    group = c.post('/api/shared/group-link',headers=h(owner)).json()['token']
+    assert group != owner
+    state = c.get('/api/shared/state',headers=h(group)).json()
+    assert state['actor']=='' and not state['owner'] and len(state['rows'])==1
+    assert c.post('/api/shared/group-link',headers=h(group)).status_code==403
+    assert c.post('/api/shared/invite?participant=A',headers=h(group)).status_code==403
+    assert c.post('/api/shared/status',headers=h(group),json={'key':'1','status':'SENT'}).json()['confirmed']==0
+    assert c.post('/api/shared/status',headers=h(group),json={'key':'1','status':'CONFIRMED'}).json()['confirmed']==1
+    assert c.get('/api/shared/state',headers=h(owner)).json()['confirmed']==1
+    assert c.post('/api/shared/status',headers=h(group),json={'key':'1','status':'SENT'}).status_code==409
