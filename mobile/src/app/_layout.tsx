@@ -11,7 +11,7 @@ export default function RootLayout() {
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <AnimatedSplashOverlay />
-      <Stack initialRouteName="index" screenOptions={{ headerShown: false }} />
+      <Stack screenOptions={{ headerShown: false }} />
     </ThemeProvider>
   );
 }

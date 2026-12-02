@@ -79,7 +79,7 @@ const paymentStats=(calc:Calculation,paid:Record<string,boolean>,localDiff=false
  const totalAmount=rows.reduce((s,t)=>s+t.amount,0);
  const paidRows=rows.filter(t=>!!paid[t.key]);
  const paidAmount=paidRows.reduce((s,t)=>s+t.amount,0);
- return {rows,totalAmount,paidAmount,unpaidAmount:totalAmount-paidAmount,paidCount:paidRows.length,totalCount:rows.length,percent:totalAmount>0?Math.round(paidAmount/totalAmount*100):100};
+ return {rows,totalAmount,paidAmount,unpaidAmount:totalAmount-paidAmount,paidCount:paidRows.length,totalCount:rows.length,percent:totalAmount>0?(paidRows.length===rows.length?100:Math.min(99,Math.round(paidAmount/totalAmount*100))):100};
 };
 // 안내 문구는 확정된 송금 결과에서만 생성한다. AI가 금액을 다시 추측하지 않는다.
 // Local fallback also follows the selected relationship and sub-style.
@@ -552,6 +552,11 @@ export default function HomeScreen(){
  useEffect(()=>{refresh().catch(e=>setMessage('서버 연결 실패: '+String(e?.message||e)));sessionApi.schema().then(setSchema).catch(()=>{});},[refresh]);
  const run=async(fn:()=>Promise<void>)=>{if(busyLock.current)return;busyLock.current=true;setBusy(true);try{await fn();}catch(e:any){Alert.alert('확인해 주세요',String(e?.message||e));}finally{busyLock.current=false;setBusy(false);}};
  const setLocal=(sid:string,patch:Partial<LocalMeta>)=>setMeta(prev=>({...prev,[sid]:{...prev[sid],...patch}}));
+ const homeStats=(sid:string)=>{
+  const d=localDiffs[sid]?.session||docsById[sid];
+  const calc=d?lastCalculation(d):null;
+  return calc?paymentStats(calc,meta[sid]?.transferPaid||{},sid.startsWith('local-diff-')):null;
+ };
  const activeSid=doc?.session_id;
  const activeToken=activeSid?meta[activeSid]?.sharedToken:undefined;
  useEffect(()=>{
@@ -560,6 +565,22 @@ export default function HomeScreen(){
   const refreshShared=async()=>{if(inFlight)return;inFlight=true;try{const state=await sharedRequest<SharedState>('state',activeToken);if(alive){setSharedStates(prev=>({...prev,[activeSid]:state}));setMeta(prev=>{const paid=Object.fromEntries(state.rows.map(r=>[r.key,r.status==='CONFIRMED']));if(JSON.stringify(prev[activeSid]?.transferPaid)===JSON.stringify(paid))return prev;return {...prev,[activeSid]:{...prev[activeSid],transferPaid:paid}};});}}catch(e:any){if(alive)setMessage('공유 정산 동기화 실패: '+String(e.message));}finally{inFlight=false;}};
   refreshShared();const timer=setInterval(refreshShared,5000);return()=>{alive=false;clearInterval(timer);};
  },[page,activeSid,activeToken]);
+ const homeTokens=JSON.stringify(active.flatMap(s=>{const m=meta[s.session_id];return m?.sharedToken?[[s.session_id,m.sharedToken]]:[];}));
+ useEffect(()=>{
+  if(page!=='home'||!hydrated)return;
+  const entries=JSON.parse(homeTokens) as [string,string][];
+  if(!entries.length)return;
+  let alive=true,inFlight=false;
+  const sync=async()=>{if(inFlight)return;inFlight=true;try{
+   await Promise.allSettled(entries.map(async ([sid,token])=>{
+    const state=await sharedRequest<SharedState>('state',token);
+    if(!alive)return;
+    const paid=Object.fromEntries(state.rows.map(r=>[r.key,r.status==='CONFIRMED']));
+    setMeta(prev=>{if(prev[sid]?.sharedToken!==token||JSON.stringify(prev[sid]?.transferPaid)===JSON.stringify(paid))return prev;return {...prev,[sid]:{...prev[sid],transferPaid:paid}};});
+   }));
+  }finally{inFlight=false;}};
+  sync();const timer=setInterval(sync,5000);return()=>{alive=false;clearInterval(timer);};
+ },[page,hydrated,homeTokens]);
  const startNew=()=>{
   const fresh=()=>{setDoc(null);setDraft(null);setCalculation(null);setTitle('');setAiText('');setPhotoRounds([{id:'round-1',number:1,photos:[]}]);setReviewedPhotos([]);setManualPeople([]);setPersonEntry('');setDiffTransfers([{from:'',to:'',amount:''}]);setManualKind('equal');setMode('ai');setManualPayer('');setManualItem('식사비');setManualAmount('');setManualRound('1');setMessage('');setSourceEditing(false);setSourceEvidence(null);setCreateDraftEnabled(true);setPage('create');};
   AsyncStorage.getItem(CREATE_DRAFT_STORAGE).then(raw=>{
@@ -771,7 +792,7 @@ export default function HomeScreen(){
  const createBlank=()=>run(async()=>{await afterCreate(await sessionApi.manual(`[사용자 지정] ${title.trim()||'상세 정산'}`,{participants:[],expenses:[]}));setPage('edit');});
  const open=(sid:string)=>run(async()=>{const d=localDiffs[sid]?.session||await sessionApi.get(sid);load(d,lastCalculation(d)?'detail':'review');});
  const saveEdit=()=>run(async()=>{if(!doc||!rev||!draft)return;const updated=await sessionApi.edit(doc.session_id,rev.input_revision,draft);clearEditDraft();load(updated,'review');await refresh();setMessage('수정 내용을 저장했어요. 확인 항목을 다시 검토해 주세요.');});
- const begin=()=>run(async()=>{if(!doc||!rev)return;if(dirty)throw new Error('수정 내용을 먼저 저장해 주세요.');if(issues.length)throw new Error('미해결 확인 항목을 수정해 주세요.');const c=await sessionApi.confirm(doc.session_id,rev.input_revision,'모바일 사용자','정산 시작 버튼으로 조건 확인',{source_reviewed:true,people_resolved:true,conditions_reviewed:true,funding_verified:!!ctx.contributions?.length});const calc=await sessionApi.calculate(doc.session_id,c.confirmation_id);setCalculation(calc);setPage('detail');setMessage('정산이 시작됐어요. 입금 여부는 직접 확인해 주세요.');});
+ const begin=()=>run(async()=>{if(!doc||!rev)return;if(dirty)throw new Error('수정 내용을 먼저 저장해 주세요.');if(issues.length)throw new Error('미해결 확인 항목을 수정해 주세요.');const c=await sessionApi.confirm(doc.session_id,rev.input_revision,'모바일 사용자','정산 시작 버튼으로 조건 확인',{source_reviewed:true,people_resolved:true,conditions_reviewed:true,funding_verified:!!ctx.contributions?.length});const calc=await sessionApi.calculate(doc.session_id,c.confirmation_id);setCalculation(calc);setDocsById(prev=>({...prev,[doc.session_id]:{...doc,calculations:[...(doc.calculations||[]),calc]}}));setPage('detail');setMessage('정산이 시작됐어요. 입금 여부는 직접 확인해 주세요.');});
  const deleteSession=()=>{if(doc)deleteById(doc.session_id);};
  const share=()=>run(async()=>{if(!doc||!calculation)return;const latest=localDiffs[doc.session_id]?.session||await sessionApi.get(doc.session_id);if(latest.revisions[latest.revisions.length-1].input_revision!==calculation.input_revision)throw new Error('정산 조건이 변경됐어요. 다시 계산해 주세요.');await Share.share({message:[`[${meta[doc.session_id]?.title||'모아정산'}] 송금 안내`,...effectiveTransfers(calculation,doc.session_id.startsWith('local-diff-')).map(t=>`${t.from_participant} → ${t.to_participant}: ${money(t.amount)}`)].join('\n')});});
  const addPhotoRound=()=>{
@@ -1021,19 +1042,20 @@ export default function HomeScreen(){
  };
 
  return <View style={{flex:1,backgroundColor:C.bg}}><StatusBar barStyle="dark-content" /><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.container}><Header/>
- {page==='home'&&<><View style={styles.hero}><Text style={styles.eyebrow}>SETTLEMENT HOME</Text><Text style={styles.heroTitle}>정산 현황을{ '\n'}한눈에.</Text><Text style={styles.muted}>진행 중인 정산과 입금 확인을 관리하세요.</Text></View>{message?<Text style={styles.notice}>{message}</Text>:null}<View style={styles.rowBetween}><Text style={styles.sectionTitle}>내 정산 <Text style={styles.muted}>{active.length}건</Text></Text><View style={{flexDirection:'row',alignItems:'center',gap:12}}>{active.length>0&&<Pressable onPress={deleteAllVisible}><Text style={{color:'#B42318',fontWeight:'800',fontSize:13}}>전체 삭제</Text></Pressable>}<Pressable onPress={()=>run(refresh)}><Text style={styles.link}>새로고침 ↻</Text></Pressable></View></View><View style={styles.board}>{active.map((s,i)=>{
+ {page==='home'&&<><View style={styles.hero}><Text style={styles.eyebrow}>SETTLEMENT HOME</Text><Text style={styles.heroTitle}>정산 현황을{ '\n'}한눈에.</Text><Text style={styles.muted}>진행 중인 정산과 입금 확인을 관리하세요.</Text></View><View style={styles.rowBetween}><Text style={styles.sectionTitle}>내 정산 <Text style={styles.muted}>{active.length}건</Text></Text><View style={{flexDirection:'row',alignItems:'center',gap:12}}>{active.length>0&&<Pressable onPress={deleteAllVisible}><Text style={{color:'#B42318',fontWeight:'800',fontSize:13}}>전체 삭제</Text></Pressable>}<Pressable onPress={()=>run(refresh)}><Text style={styles.link}>새로고침 ↻</Text></Pressable></View></View><View style={styles.board}>{active.map((s,i)=>{
   const d=localDiffs[s.session_id]?.session||docsById[s.session_id];const context=d?.revisions?.[d.revisions.length-1]?.context;
-  const calc=d?lastCalculation(d):null;
+  const st=homeStats(s.session_id);
+  const completed=!!st&&st.paidCount===st.totalCount;
   const people:string[]=context?.participants||[];
   return <View key={s.session_id} style={styles.boardTile}>
    <Pressable onPress={()=>open(s.session_id)}>
-    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Text style={styles.tileNumber}>{String(i+1).padStart(2,'0')} · 진행 중</Text><Pressable hitSlop={12} onPress={()=>setMenuSid(v=>v===s.session_id?null:s.session_id)}><Text style={{fontSize:23,color:C.muted}}>⋯</Text></Pressable></View>
+    <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center'}}><Text style={[styles.tileNumber,completed&&{color:C.orange}]}>{String(i+1).padStart(2,'0')} · {completed?'진행 완료':'진행 중'}</Text><Pressable hitSlop={12} onPress={()=>setMenuSid(v=>v===s.session_id?null:s.session_id)}><Text style={{fontSize:23,color:C.muted}}>⋯</Text></Pressable></View>
     {menuSid===s.session_id&&<Pressable onPress={()=>{setMenuSid(null);deleteById(s.session_id)}} style={{backgroundColor:'#FFF0F0',borderRadius:8,padding:9,marginTop:5}}><Text style={{color:'#B42318',fontWeight:'800'}}>정산 삭제</Text></Pressable>}<Text numberOfLines={2} style={styles.tileTitle}>{meta[s.session_id]?.title||s.title||'이름 없는 정산'}</Text>
     <Text style={styles.tilePrice}>{d?money(localDiffs[s.session_id]?d.revisions[0].context.transfer_total:total(d)):'불러오는 중'}</Text>
     <Text style={styles.tileHint} numberOfLines={2}>{people.join(', ')||'참여자 확인 필요'}</Text>
    </Pressable>
    <View style={styles.tilePayments}>
-    {calc?(()=>{const st=paymentStats(calc,meta[s.session_id]?.transferPaid||{},s.session_id.startsWith('local-diff-'));return <View style={{gap:5}}><Text style={styles.tileHint}>입금 확인 {st.paidCount}/{st.totalCount}건 · {st.percent}%</Text><View style={styles.progressTrack}><View style={[styles.progressFill,{width:`${st.percent}%`}]}/></View><Text style={styles.tileHint}>미확인 {money(st.unpaidAmount)}</Text></View>;})():<Text style={styles.tileHint}>정산 계산 후 진행률 표시</Text>}
+    {st?<View style={{gap:5}}><Text style={styles.tileHint}>입금 확인 {st.paidCount}/{st.totalCount}건 · {st.percent}%</Text><View style={styles.progressTrack}><View style={[styles.progressFill,{width:`${st.percent}%`}]}/></View><Text style={styles.tileHint}>미확인 {money(st.unpaidAmount)}</Text></View>:<Text style={styles.tileHint}>정산 계산 후 진행률 표시</Text>}
    </View>
    <Pressable onPress={()=>open(s.session_id)}><Text style={styles.link}>자세히 보기 ›</Text></Pressable>
   </View>;
