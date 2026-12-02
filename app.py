@@ -430,6 +430,8 @@ def create_app(db_path=None, parser=None, ocr=None):
     app.include_router(receipt_router(store, parse, ROOT, ocr=ocr))
     app.include_router(make_multimodal_router(app))
 
+    from settlements.shared import shared_router
+    app.include_router(shared_router(os.getenv("SHARED_DB_PATH") or str(store.path), ROOT / "frontend" / "shared-settlement.html"))
     return app
 
 
